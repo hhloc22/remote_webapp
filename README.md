@@ -3,7 +3,7 @@
 Ứng dụng web hỗ trợ điều khiển máy tính từ xa trong LAN, xây dựng theo mô hình **Frontend ↔ Backend ↔ Agent**.
 
 ```
-[Trình duyệt / Frontend]  ←──REST + SignalR──→  [Backend]  ←──SignalR──→  [Agent trên máy đích]
+[Trình duyệt / Frontend]  ← REST + SignalR →  [Backend]  ← SignalR →  [Agent trên máy đích]
 ```
 
 ---
