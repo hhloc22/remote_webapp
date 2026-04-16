@@ -414,7 +414,7 @@ export function ProcessManager({ machineName, machineId }: ProcessManagerProps) 
                   }}
                   className="px-4 py-2.5 rounded-lg border border-[#1e2130] text-[#8b95a8] hover:text-white hover:border-[#2a3040] transition-colors text-sm"
                 >
-                  Close
+                  CLOSE
                 </button>
                 <button
                   type="button"
