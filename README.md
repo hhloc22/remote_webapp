@@ -1,6 +1,6 @@
-# Remote Support WebApp
+# Remoting Desktop WebApp
 
-Ứng dụng web hỗ trợ điều khiển máy tính từ xa trong LAN, xây dựng theo mô hình **Frontend ↔ Backend ↔ Agent**.
+Ứng dụng web hỗ trợ điều khiển máy tính từ xa, xây dựng theo mô hình **Frontend ↔ Backend ↔ Agent**.
 
 ```
 [Trình duyệt / Frontend]  ← REST + SignalR →  [Backend]  ← SignalR →  [Agent trên máy đích]
@@ -87,9 +87,3 @@ Thay `Onlycol` bằng IP của máy chạy backend trong LAN (ví dụ: `192.168
 ## Kiểm tra firewall
 
 Nếu agent và backend chạy trên 2 máy khác nhau, cần mở cổng **5000 (TCP)** trên máy chạy backend.
-
----
-
-## Tài liệu chi tiết
-
-Xem [PROJECT_DOCUMENTATION.md](PROJECT_DOCUMENTATION.md) để biết toàn bộ kiến trúc, luồng dữ liệu, API và các lưu ý triển khai.

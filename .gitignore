@@ -14,6 +14,12 @@ frontend/.env.local
 # ─── Publish output ──────────────────────────────────────────────────────────
 publish/
 
+# ─── Report / documentation export ──────────────────────────────────────────
+PROJECT_DOCUMENTATION.md
+PROJECT_DOCUMENTATION.pdf
+markdown-pdf.css
+.vscode/settings.json
+
 # ─── OS ──────────────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
