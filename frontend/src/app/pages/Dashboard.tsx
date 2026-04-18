@@ -129,11 +129,12 @@ export function Dashboard() {
       setMachines((prev) =>
         prev.map((m) => (m.id === machineId ? { ...m, isOnline } : m))
       );
-      // Refresh stats counter
-      setStats((prev) => ({
-        ...prev,
-        onlineMachines: prev.onlineMachines + (isOnline ? 1 : -1),
-      }));
+      // Refresh stats counter - tính lại từ danh sách machines thay vì cộng/trừ
+      setMachines((currentMachines) => {
+        const onlineCount = currentMachines.filter(m => m.isOnline).length;
+        setStats((prev) => ({ ...prev, onlineMachines: onlineCount }));
+        return currentMachines;
+      });
       // Auto-disconnect session if machine went offline
       if (!isOnline) {
         disconnectSession(machineId);

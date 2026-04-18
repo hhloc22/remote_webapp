@@ -32,12 +32,26 @@ namespace RemoteSupport.Services
             }
         }
 
-        public void UpdateLastSeen(string id)
+        public void UpdateLastSeen(string id, string? name = null, string? ip = null)
         {
             var m = _repo.GetById(id);
-            if (m != null)
+            if (m == null)
+            {
+                // Nếu máy đã bị xóa, thêm lại khi nhận heartbeat
+                m = new Machine
+                {
+                    Id = id,
+                    Name = name ?? "Unknown",
+                    IpAddress = ip ?? "Unknown",
+                    IsOnline = true,
+                    LastSeen = DateTime.UtcNow
+                };
+                _repo.Add(m);
+            }
+            else
             {
                 m.LastSeen = DateTime.UtcNow;
+                m.IsOnline = true;
                 _repo.Add(m);
             }
         }

@@ -183,23 +183,28 @@ namespace RemoteAgent
 
             connection.On<string, string, string>("StartProcess", async (requestId, replyToConnId, filePath) =>
             {
-                try
+                // Chạy trong Task riêng để tránh block SignalR handler
+                _ = Task.Run(async () =>
                 {
-                    var startInfo = new System.Diagnostics.ProcessStartInfo
+                    try
                     {
-                        FileName = filePath,
-                        UseShellExecute = true,
-                    };
+                        var startInfo = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = filePath,
+                            UseShellExecute = false, // Thay đổi để tránh deadlock với UAC
+                        };
 
-                    var process = System.Diagnostics.Process.Start(startInfo);
-                    var pid = process?.Id ?? 0;
-                    await connection.InvokeAsync("OnProcessStartedHandler", requestId, replyToConnId, true, pid, string.Empty);
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"[Agent] StartProcess error: {ex.Message}");
-                    await connection.InvokeAsync("OnProcessStartedHandler", requestId, replyToConnId, false, 0, ex.Message);
-                }
+                        var process = System.Diagnostics.Process.Start(startInfo);
+                        var pid = process?.Id ?? 0;
+                        await connection.InvokeAsync("OnProcessStartedHandler", requestId, replyToConnId, true, pid, string.Empty);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[Agent] StartProcess error: {ex.Message}");
+                        try { await connection.InvokeAsync("OnProcessStartedHandler", requestId, replyToConnId, false, 0, ex.Message); }
+                        catch { /* Ignore if connection is down */ }
+                    }
+                });
             });
 
             connection.On<string, string, int>("StopProcess", async (requestId, replyToConnId, pid) =>
@@ -219,22 +224,27 @@ namespace RemoteAgent
 
             connection.On<string, string, string>("StartApplication", async (requestId, replyToConnId, executablePath) =>
             {
-                try
+                // Chạy trong Task riêng để tránh block SignalR handler
+                _ = Task.Run(async () =>
                 {
-                    var startInfo = new System.Diagnostics.ProcessStartInfo
+                    try
                     {
-                        FileName = executablePath,
-                        UseShellExecute = true,
-                    };
+                        var startInfo = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = executablePath,
+                            UseShellExecute = false, // Thay đổi để tránh deadlock với UAC
+                        };
 
-                    var process = System.Diagnostics.Process.Start(startInfo);
-                    await connection.InvokeAsync("OnApplicationStartedHandler", requestId, replyToConnId, true, process?.Id ?? 0, string.Empty);
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"[Agent] StartApplication error: {ex.Message}");
-                    await connection.InvokeAsync("OnApplicationStartedHandler", requestId, replyToConnId, false, 0, ex.Message);
-                }
+                        var process = System.Diagnostics.Process.Start(startInfo);
+                        await connection.InvokeAsync("OnApplicationStartedHandler", requestId, replyToConnId, true, process?.Id ?? 0, string.Empty);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[Agent] StartApplication error: {ex.Message}");
+                        try { await connection.InvokeAsync("OnApplicationStartedHandler", requestId, replyToConnId, false, 0, ex.Message); }
+                        catch { /* Ignore if connection is down */ }
+                    }
+                });
             });
 
             connection.On<string, string, int>("StopApplication", async (requestId, replyToConnId, pid) =>
@@ -501,6 +511,20 @@ namespace RemoteAgent
                 }
             });
 
+            // ── Connection state handlers ─────────────────────────────────────
+            connection.Closed += async (error) =>
+            {
+                Console.WriteLine($"[Agent] Connection closed: {error?.Message ?? "unknown"}");
+                // WithAutomaticReconnect sẽ tự động reconnect, không cần làm gì thêm
+                await Task.CompletedTask;
+            };
+
+            connection.Reconnecting += (error) =>
+            {
+                Console.WriteLine($"[Agent] Reconnecting... {error?.Message ?? ""}");
+                return Task.CompletedTask;
+            };
+
             // Re-register machine and heartbeat will resume automatically after reconnect
             connection.Reconnected += async (connectionId) =>
             {
@@ -525,16 +549,18 @@ namespace RemoteAgent
 
             // Gửi heartbeat mỗi 5 giây — crash-resistant: lỗi 1 lần không dừng vòng lặp
             var cts = new CancellationTokenSource();
-            _ = Task.Run(async () =>
+            var heartbeatTask = Task.Run(async () =>
             {
                 while (!cts.Token.IsCancellationRequested)
                 {
                     try
                     {
+                        Console.WriteLine($"[Agent] Connection state: {connection.State}");
                         if (connection.State == Microsoft.AspNetCore.SignalR.Client.HubConnectionState.Connected)
                         {
-                            await connection.InvokeAsync("SendHeartbeat", machineId, cts.Token);
+                            await connection.InvokeAsync("SendHeartbeat", machineId, machineName, ip, cts.Token);
                             Console.WriteLine($"[Agent] Heartbeat sent at {DateTime.Now}");
+                            Console.Out.Flush();
                         }
                     }
                     catch (Exception ex)
@@ -547,9 +573,18 @@ namespace RemoteAgent
                 }
             });
 
-            Console.WriteLine("[Agent] Press Enter to exit...");
-            Console.ReadLine();
-            cts.Cancel();
+            // Thay vì dùng Console.ReadLine() blocking, dùng CancelKeyPress để thoát an toàn
+            Console.CancelKeyPress += (sender, e) =>
+            {
+                e.Cancel = true; // Ngăn chặn terminate app ngay lập tức
+                cts.Cancel();
+            };
+
+            Console.WriteLine("[Agent] Press Ctrl+C to exit...");
+            
+            // Đợi cancellation token bị cancel (bằng Ctrl+C)
+            try { await Task.Delay(Timeout.Infinite, cts.Token); }
+            catch (TaskCanceledException) { }
 
             _keyloggerService?.Stop();
             _keyloggerService?.Dispose();
@@ -975,6 +1010,15 @@ namespace RemoteAgent
                 }
             }
 
+            // Thêm các app hệ thống từ System32
+            foreach (var systemApp in GetSystemApps())
+            {
+                if (!apps.ContainsKey(systemApp.Name))
+                {
+                    apps[systemApp.Name] = systemApp;
+                }
+            }
+
             return apps.Values
                 .OrderBy(a => a.Name)
                 .Select(a => (object)new
@@ -986,6 +1030,70 @@ namespace RemoteAgent
                     a.ExecutablePath,
                 })
                 .ToList();
+        }
+
+        // Lấy các app hệ thống từ System32
+        static List<InstalledApplication> GetSystemApps()
+        {
+            var systemApps = new List<InstalledApplication>();
+            var system32Path = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            
+            // Danh sách các app hệ thống phổ biến
+            var systemExes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "notepad.exe", "Notepad" },
+                { "calc.exe", "Calculator" },
+                { "mspaint.exe", "Paint" },
+                { "cmd.exe", "Command Prompt" },
+                { "powershell.exe", "PowerShell" },
+                { "explorer.exe", "File Explorer" },
+                { "taskmgr.exe", "Task Manager" },
+                { "control.exe", "Control Panel" },
+                { "snippingtool.exe", "Snipping Tool" },
+                { "wmplayer.exe", "Windows Media Player" },
+                { "wordpad.exe", "WordPad" },
+                { "mstsc.exe", "Remote Desktop Connection" },
+                { "regedit.exe", "Registry Editor" },
+                { "devmgmt.msc", "Device Manager" },
+                { "diskmgmt.msc", "Disk Management" },
+                { "compmgmt.msc", "Computer Management" },
+                { "services.msc", "Services" },
+                { "eventvwr.msc", "Event Viewer" },
+                { "ncpa.cpl", "Network Connections" },
+                { "firewall.cpl", "Windows Firewall" },
+            };
+
+            var runningProcesses = System.Diagnostics.Process.GetProcesses();
+
+            foreach (var exe in systemExes)
+            {
+                var fullPath = Path.Combine(system32Path, exe.Key);
+                if (File.Exists(fullPath))
+                {
+                    var app = new InstalledApplication
+                    {
+                        Name = exe.Value,
+                        Version = "",
+                        Status = "Installed",
+                        ExecutablePath = fullPath
+                    };
+
+                    // Kiểm tra xem app có đang chạy không
+                    var exeName = Path.GetFileNameWithoutExtension(exe.Key);
+                    var running = runningProcesses.FirstOrDefault(p => 
+                        p.ProcessName.Equals(exeName, StringComparison.OrdinalIgnoreCase));
+                    
+                    if (running != null)
+                    {
+                        app.Status = "Running";
+                        app.RunningPid = running.Id;
+                    }
+
+                    systemApps.Add(app);
+                }
+            }
+
+            return systemApps;
         }
 
         static IEnumerable<RegistryKey> GetUninstallRoots()

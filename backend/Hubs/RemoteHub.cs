@@ -113,9 +113,10 @@ namespace RemoteSupport.Hubs
         }
 
         // Agent sends heartbeat
-        public async Task SendHeartbeat(string machineId)
+        public async Task SendHeartbeat(string machineId, string? name = null, string? ip = null)
         {
-            _machineService.UpdateLastSeen(machineId);
+            _machineService.UpdateLastSeen(machineId, name, ip);
+            await Clients.All.SendAsync("OnMachineStatusChanged", machineId, true);
             await Task.CompletedTask;
         }
 
