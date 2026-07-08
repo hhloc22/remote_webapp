@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Power, RefreshCw, AlertTriangle, CheckCircle, Cpu, HardDrive, MemoryStick, Wifi, Loader2 } from "lucide-react";
+import { apiUrl } from "../../config/apiConfig";
 
 type CommandStatus = "idle" | "confirming" | "sending" | "done";
 
@@ -17,8 +18,6 @@ interface SystemInfo {
   lastBoot: string;
   error?: string;
 }
-
-const API_BASE = "http://Onlycol:5000/api";
 
 type SystemControlProps = {
   machineName: string;
@@ -50,7 +49,7 @@ export function SystemControl({ machineName, machineIp, machineId }: SystemContr
     setLoadingInfo(true);
     setInfoError("");
     try {
-      const res = await fetch(`${API_BASE}/agent/${machineId}/system-info`);
+      const res = await fetch(apiUrl(`/agent/${machineId}/system-info`));
       if (!res.ok) {
         setInfoError(`HTTP ${res.status}: ${await res.text()}`);
         return;
@@ -95,8 +94,8 @@ export function SystemControl({ machineName, machineIp, machineId }: SystemContr
 
     try {
       const endpoint = pendingCommand === "restart"
-        ? `${API_BASE}/agent/${machineId}/system/restart`
-        : `${API_BASE}/agent/${machineId}/system/shutdown`;
+        ? apiUrl(`/agent/${machineId}/system/restart`)
+        : apiUrl(`/agent/${machineId}/system/shutdown`);
 
       const res = await fetch(endpoint, { method: "POST" });
       const data = await res.json().catch(() => ({}));

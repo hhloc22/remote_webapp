@@ -14,7 +14,7 @@ Chương trình chạy trên **máy đích (Windows)**, kết nối về backend
 
 ## Cấu hình trước khi chạy
 
-Mở file `Program.cs`, tìm dòng sau và đổi URL thành địa chỉ IP thật của máy đang chạy backend:
+Mở file `Program.cs`, tìm dòng kết nối của Agent `var connection = new HubConnectionBuilder()` và đổi URL thành địa chỉ IP thật của máy đang chạy backend:
 
 ```csharp
 // agent/Program.cs, dòng ~136

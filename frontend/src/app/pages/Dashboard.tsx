@@ -10,6 +10,7 @@ import { HubConnectionBuilder, HttpTransportType, HubConnectionState } from "@mi
 import { useAppContext } from "../context/AppContext";
 import { useNavigate } from "react-router";
 import { Search, Plus, Trash2, Monitor, Wifi, WifiOff, X, RefreshCw } from "lucide-react";
+import { apiUrl, getHubUrlCandidates } from "../config/apiConfig";
 
 type Machine = {
   id: string;
@@ -115,38 +116,55 @@ export function Dashboard() {
 
   // Subscribe to real-time machine status changes from the backend hub
   useEffect(() => {
-    const connection = new HubConnectionBuilder()
-      .withUrl("http://Onlycol:5000/remotehub", {
-        transport: HttpTransportType.WebSockets,
-        skipNegotiation: true,
-      })
-      .withAutomaticReconnect()
-      .build();
+    let stopped = false;
 
-    statusHubRef.current = connection;
-
-    connection.on("OnMachineStatusChanged", (machineId: string, isOnline: boolean) => {
+    const onStatusChanged = (machineId: string, isOnline: boolean) => {
       setMachines((prev) =>
         prev.map((m) => (m.id === machineId ? { ...m, isOnline } : m))
       );
-      // Refresh stats counter - tính lại từ danh sách machines thay vì cộng/trừ
       setMachines((currentMachines) => {
         const onlineCount = currentMachines.filter(m => m.isOnline).length;
         setStats((prev) => ({ ...prev, onlineMachines: onlineCount }));
         return currentMachines;
       });
-      // Auto-disconnect session if machine went offline
       if (!isOnline) {
         disconnectSession(machineId);
       }
-    });
+    };
 
-    connection
-      .start()
-      .catch((err) => console.warn("[Dashboard] Status hub connect failed:", err));
+    const tryConnect = async () => {
+      const candidates = getHubUrlCandidates();
+      for (const url of candidates) {
+        if (stopped) return;
+        const conn = new HubConnectionBuilder()
+          .withUrl(url, {
+            transport: HttpTransportType.WebSockets,
+            skipNegotiation: true,
+          })
+          .withAutomaticReconnect()
+          .build();
+
+        conn.on("OnMachineStatusChanged", onStatusChanged);
+
+        try {
+          await conn.start();
+          if (stopped) { await conn.stop(); return; }
+          statusHubRef.current = conn;
+          return;
+        } catch {
+          try { await conn.stop(); } catch { /* ignore */ }
+          // try next candidate
+        }
+      }
+      console.warn("[Dashboard] Could not connect to status hub with any candidate URL");
+    };
+
+    tryConnect();
 
     return () => {
-      connection.stop();
+      stopped = true;
+      statusHubRef.current?.stop();
+      statusHubRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -157,8 +175,8 @@ export function Dashboard() {
 
     try {
       const [machinesRes, statsRes] = await Promise.all([
-        fetch("http://Onlycol:5000/api/machines"),
-        fetch("http://Onlycol:5000/api/dashboard/stats"),
+        fetch(apiUrl("/machines")),
+        fetch(apiUrl("/dashboard/stats")),
       ]);
 
       if (!machinesRes.ok || !statsRes.ok)
@@ -203,11 +221,11 @@ export function Dashboard() {
   const handleDelete = async (id: string) => {
     if (confirm("Are you sure you want to remove this machine?")) {
       try {
-        const res = await fetch(`http://Onlycol:5000/api/machines/${id}`, { method: "DELETE" });
+        const res = await fetch(apiUrl(`/machines/${id}`), { method: "DELETE" });
         if (res.ok) {
           setMachines(machines => machines.filter(m => m.id !== id));
           // Cập nhật lại thống kê
-          const statsRes = await fetch("http://Onlycol:5000/api/dashboard/stats");
+          const statsRes = await fetch(apiUrl("/dashboard/stats"));
           if (statsRes.ok) setStats(await statsRes.json());
         } else {
           alert("Failed to delete machine on backend.");

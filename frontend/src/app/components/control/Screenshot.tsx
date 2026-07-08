@@ -1,29 +1,14 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { Camera, Download, Monitor, X } from "lucide-react";
 import { HubConnection, HubConnectionBuilder, HubConnectionState, HttpTransportType, LogLevel } from "@microsoft/signalr";
+import { getHubUrlCandidates } from "../../config/apiConfig";
 
 type ScreenshotProps = {
   machineName: string;
   machineId: string;
 };
 
-const HUB_URL = "http://Onlycol:5000/remotehub";
-const HUB_PORT = 5000;
 const LIVE_RENDER_MAX_WIDTH = 1920;
-
-function getHubUrlCandidates() {
-  const urls: string[] = [HUB_URL, `http://localhost:${HUB_PORT}/remotehub`];
-
-  if (typeof window !== "undefined") {
-    const host = window.location.hostname;
-    if (host) {
-      urls.push(`http://${host}:${HUB_PORT}/remotehub`);
-      urls.push(`${window.location.protocol}//${host}:${HUB_PORT}/remotehub`);
-    }
-  }
-
-  return Array.from(new Set(urls));
-}
 
 function toBlobBuffer(data: unknown): ArrayBuffer {
   if (typeof data === "string") {

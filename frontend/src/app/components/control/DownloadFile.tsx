@@ -11,6 +11,7 @@ import {
   HttpTransportType,
   LogLevel,
 } from "@microsoft/signalr";
+import { apiUrl, getHubUrlCandidates } from "../../config/apiConfig";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -41,21 +42,6 @@ interface DownloadTask {
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
-
-const HUB_URL  = "http://Onlycol:5000/remotehub";
-const API_BASE = "http://localhost:5000/api";
-
-function getHubCandidates(): string[] {
-  const urls: string[] = [HUB_URL, "http://localhost:5000/remotehub"];
-  if (typeof window !== "undefined") {
-    const h = window.location.hostname;
-    if (h) {
-      urls.push(`http://${h}:5000/remotehub`);
-      urls.push(`${window.location.protocol}//${h}:5000/remotehub`);
-    }
-  }
-  return Array.from(new Set(urls));
-}
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -159,7 +145,7 @@ export function DownloadFile({ machineName, machineId }: DownloadFileProps) {
   // ── Hub connection ────────────────────────────────────────────────────
   const connectHub = useCallback(async () => {
     setHubState("connecting");
-    const candidates = getHubCandidates();
+    const candidates = getHubUrlCandidates();
     for (const url of candidates) {
       const conn = new HubConnectionBuilder()
         .withUrl(url, { transport: HttpTransportType.WebSockets, skipNegotiation: true })
@@ -225,9 +211,7 @@ export function DownloadFile({ machineName, machineId }: DownloadFileProps) {
     setBrowsing(true);
     setBrowseError(null);
     try {
-      const res = await fetch(
-        `${API_BASE}/files/${encodeURIComponent(machineId)}/browse?path=${encodeURIComponent(path)}`
-      );
+      const res = await fetch(apiUrl(`/files/${encodeURIComponent(machineId)}/browse?path=${encodeURIComponent(path)}`));
       if (!res.ok) { setBrowseError(`HTTP ${res.status}: ${await res.text()}`); return; }
       const data: BrowseResult = await res.json();
       if (data.error) { setBrowseError(data.error); return; }
