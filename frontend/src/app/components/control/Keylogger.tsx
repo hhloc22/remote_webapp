@@ -10,7 +10,7 @@ import {
   HttpTransportType,
   LogLevel,
 } from "@microsoft/signalr";
-import { apiUrl, getHubUrlCandidates } from "../../config/apiConfig";
+import { apiUrl, authFetch, getAccessToken, getHubUrlCandidates } from "../../config/apiConfig";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -113,6 +113,7 @@ export function Keylogger({ machineName, machineId }: KeyloggerProps) {
         .withUrl(url, {
           transport: HttpTransportType.WebSockets,
           skipNegotiation: true,
+          accessTokenFactory: getAccessToken,
         })
         .withAutomaticReconnect()
         .configureLogging(LogLevel.Warning)
@@ -158,8 +159,10 @@ export function Keylogger({ machineName, machineId }: KeyloggerProps) {
     if (prevMachine !== machineId) {
       // If keylogger was active on previous machine, stop it when switching target machine.
       if (runningMachineRef.current === prevMachine) {
-        fetch(apiUrl(`/keylogs/${encodeURIComponent(prevMachine)}/stop`), { method: "POST" })
-          .catch(() => {});
+        fetch(apiUrl(`/keylogs/${encodeURIComponent(prevMachine)}/stop`), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${getAccessToken()}` },
+        }).catch(() => {});
       }
 
       runningMachineRef.current = null;
@@ -171,7 +174,9 @@ export function Keylogger({ machineName, machineId }: KeyloggerProps) {
     connectHub();
 
     // Load existing logs from REST API
-    fetch(apiUrl(`/keylogs?machineId=${encodeURIComponent(machineId)}`))
+    fetch(apiUrl(`/keylogs?machineId=${encodeURIComponent(machineId)}`), {
+      headers: { Authorization: `Bearer ${getAccessToken()}` },
+    })
       .then((r) => r.json())
       .then((data: KeyLogEntry[]) => {
         if (mountRef.current && Array.isArray(data))
@@ -200,7 +205,7 @@ export function Keylogger({ machineName, machineId }: KeyloggerProps) {
   // ── Start / Stop keylogger ─────────────────────────────────────────────────
   const handleStart = useCallback(async () => {
     try {
-      await fetch(apiUrl(`/keylogs/${encodeURIComponent(machineId)}/start`), { method: "POST" });
+      await authFetch(apiUrl(`/keylogs/${encodeURIComponent(machineId)}/start`), { method: "POST" });
       runningMachineRef.current = machineId;
       setIsRunning(true);
     } catch {
@@ -211,7 +216,7 @@ export function Keylogger({ machineName, machineId }: KeyloggerProps) {
 
   const handleStop = useCallback(async () => {
     try {
-      await fetch(apiUrl(`/keylogs/${encodeURIComponent(machineId)}/stop`), { method: "POST" });
+      await authFetch(apiUrl(`/keylogs/${encodeURIComponent(machineId)}/stop`), { method: "POST" });
       runningMachineRef.current = null;
       setIsRunning(false);
     } catch {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { Camera, CameraOff, Download, X } from "lucide-react";
 import { HubConnection, HubConnectionBuilder, HubConnectionState, HttpTransportType, LogLevel } from "@microsoft/signalr";
-import { getHubUrlCandidates } from "../../config/apiConfig";
+import { getHubUrlCandidates, getAccessToken } from "../../config/apiConfig";
 
 type WebcamProps = {
   machineName: string;
@@ -210,6 +210,7 @@ export function Webcam({ machineName, machineId }: WebcamProps) {
           .withUrl(url, {
             transport: HttpTransportType.WebSockets,
             skipNegotiation: true,
+            accessTokenFactory: getAccessToken,
           })
           .withAutomaticReconnect()
           .configureLogging(LogLevel.Warning)

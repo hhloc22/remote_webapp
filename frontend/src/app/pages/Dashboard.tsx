@@ -9,8 +9,8 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { HubConnectionBuilder, HttpTransportType, HubConnectionState } from "@microsoft/signalr";
 import { useAppContext } from "../context/AppContext";
 import { useNavigate } from "react-router";
-import { Search, Plus, Trash2, Monitor, Wifi, WifiOff, X, RefreshCw } from "lucide-react";
-import { apiUrl, getHubUrlCandidates } from "../config/apiConfig";
+import { Search, Plus, Trash2, Monitor, Wifi, WifiOff, X, RefreshCw, Loader2 } from "lucide-react";
+import { apiUrl, getHubUrlCandidates, getAccessToken } from "../config/apiConfig";
 
 type Machine = {
   id: string;
@@ -111,6 +111,8 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [connectingMachineId, setConnectingMachineId] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<string | null>(null);
 
   const statusHubRef = useRef<import("@microsoft/signalr").HubConnection | null>(null);
 
@@ -140,6 +142,7 @@ export function Dashboard() {
           .withUrl(url, {
             transport: HttpTransportType.WebSockets,
             skipNegotiation: true,
+            accessTokenFactory: getAccessToken,
           })
           .withAutomaticReconnect()
           .build();
@@ -207,16 +210,64 @@ export function Dashboard() {
       m.ipAddress.includes(search)
   );
 
-  // Khi nhấn Connect, lưu trạng thái kết nối và chuyển sang trang điều khiển
-  const handleConnect = (machine: Machine) => {
-    connectMachine({
-      id: machine.id,
-      name: machine.name,
-      ip: machine.ipAddress,
-      status: machine.isOnline ? "Online" : "Offline",
-      lastSeen: machine.lastSeen,
-    });
-    navigate("/control");
+  // Khi nhấn Connect, gửi yêu cầu đến agent và chờ phê duyệt
+  const handleConnect = async (machine: Machine) => {
+    const hub = statusHubRef.current;
+    if (!hub || hub.state !== HubConnectionState.Connected) {
+      setConnectError("Chưa kết nối được đến server. Vui lòng thử lại.");
+      return;
+    }
+
+    setConnectingMachineId(machine.id);
+    setConnectError(null);
+
+    // eslint-disable-next-line prefer-const
+    let timeoutId: ReturnType<typeof setTimeout>;
+
+    const cleanup = () => {
+      clearTimeout(timeoutId);
+      hub.off("OnConnectApproved", onApproved);
+      hub.off("OnConnectRejected", onRejected);
+    };
+
+    const onApproved = (approvedMachineId: string) => {
+      if (approvedMachineId !== machine.id) return;
+      cleanup();
+      setConnectingMachineId(null);
+      connectMachine({
+        id: machine.id,
+        name: machine.name,
+        ip: machine.ipAddress,
+        status: machine.isOnline ? "Online" : "Offline",
+        lastSeen: machine.lastSeen,
+      });
+      navigate("/control");
+    };
+
+    const onRejected = (rejectedMachineId: string, reason: string) => {
+      if (rejectedMachineId !== machine.id) return;
+      cleanup();
+      setConnectingMachineId(null);
+      setConnectError(reason || "Agent từ chối kết nối.");
+    };
+
+    hub.on("OnConnectApproved", onApproved);
+    hub.on("OnConnectRejected", onRejected);
+
+    // Timeout phía client: 20 giây (agent có 15 giây để phản hồi)
+    timeoutId = setTimeout(() => {
+      cleanup();
+      setConnectingMachineId(null);
+      setConnectError("Hết thời gian chờ phản hồi từ agent.");
+    }, 20000);
+
+    try {
+      await hub.invoke("RequestConnect", machine.id);
+    } catch {
+      cleanup();
+      setConnectingMachineId(null);
+      setConnectError("Không thể gửi yêu cầu kết nối đến server.");
+    }
   };
   const handleDelete = async (id: string) => {
     if (confirm("Are you sure you want to remove this machine?")) {
@@ -316,6 +367,16 @@ export function Dashboard() {
           </button>
         </div>
 
+        {/* Connect error banner */}
+        {connectError && (
+          <div className="flex items-center justify-between px-4 py-3 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-sm">
+            <span>{connectError}</span>
+            <button onClick={() => setConnectError(null)} className="text-red-400 hover:text-red-300 ml-4 shrink-0">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {/* Table */}
         <div className="bg-[#141720] border border-[#1e2130] rounded-xl overflow-hidden">
           <table className="w-full">
@@ -387,10 +448,18 @@ export function Dashboard() {
                           >
                             Connected
                           </button>
+                        ) : connectingMachineId === machine.id ? (
+                          <button
+                            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm bg-blue-600/50 text-blue-300 cursor-wait"
+                            disabled
+                          >
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            Đang chờ...
+                          </button>
                         ) : (
                           <button
                             onClick={() => handleConnect(machine)}
-                            className={`px-3.5 py-1.5 rounded-lg text-sm transition-colors bg-blue-600 hover:bg-blue-700 text-white`}
+                            className="px-3.5 py-1.5 rounded-lg text-sm transition-colors bg-blue-600 hover:bg-blue-700 text-white"
                           >
                             Connect
                           </button>

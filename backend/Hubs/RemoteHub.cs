@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.SignalR;
 using RemoteSupport.Models;
@@ -37,12 +38,23 @@ namespace RemoteSupport.Hubs
         private readonly MachineService _machineService;
         private readonly SessionService _sessionService;
         private readonly KeyLogService _keyLogService;
+        private readonly LogService _logService;
 
-        public RemoteHub(MachineService machineService, SessionService sessionService, KeyLogService keyLogService)
+        public RemoteHub(MachineService machineService, SessionService sessionService, KeyLogService keyLogService, LogService logService)
         {
             _machineService = machineService;
             _sessionService = sessionService;
             _keyLogService  = keyLogService;
+            _logService     = logService;
+        }
+
+        // Log action if the caller is an authenticated user (not an agent)
+        private void TryLog(string machineId, string actionName, string details = "")
+        {
+            var userIdStr = Context.User?.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!int.TryParse(userIdStr, out var uid)) return;
+            var now = DateTime.UtcNow;
+            _logService.Add(new Log { UserId = uid, AgentId = machineId, ActionName = actionName, Details = details, Start = now, End = now });
         }
         // Agent trả về danh sách process
         public async Task OnProcessesListedHandler(string requestId, string replyToConnId, object processes)
@@ -129,11 +141,22 @@ namespace RemoteSupport.Hubs
             }
         }
 
+        // Agent responds to a connect request (approved or rejected)
+        public async Task RespondToConnect(string machineId, string clientConnId, bool approved, string reason)
+        {
+            if (approved)
+                await Clients.Client(clientConnId).SendAsync("OnConnectApproved", machineId);
+            else
+                await Clients.Client(clientConnId).SendAsync("OnConnectRejected", machineId,
+                    string.IsNullOrWhiteSpace(reason) ? "Agent từ chối kết nối." : reason);
+        }
+
         public async Task StartLiveView(string machineId)
         {
             if (!MachineConnections.TryGetValue(machineId, out var agentConnId))
                 throw new HubException("Agent not online");
 
+            TryLog(machineId, "StartLiveView");
             var viewers = MachineViewers.GetOrAdd(machineId, _ => new ConcurrentDictionary<string, byte>());
             viewers[Context.ConnectionId] = 0;
 
@@ -148,6 +171,7 @@ namespace RemoteSupport.Hubs
 
         public async Task StopLiveView(string machineId)
         {
+            TryLog(machineId, "StopLiveView");
             await RemoveViewerFromMachineAsync(machineId, Context.ConnectionId);
         }
 
@@ -156,6 +180,7 @@ namespace RemoteSupport.Hubs
             if (!MachineConnections.TryGetValue(machineId, out var agentConnId))
                 throw new HubException("Agent not online");
 
+            TryLog(machineId, "HdScreenshot");
             await Clients.Client(agentConnId).SendAsync("RequestHdScreenshot", machineId, Context.ConnectionId);
         }
 
@@ -195,6 +220,7 @@ namespace RemoteSupport.Hubs
             if (!MachineConnections.TryGetValue(machineId, out var agentConnId))
                 throw new HubException("Agent not online");
 
+            TryLog(machineId, "StartWebcamStream");
             var viewers = MachineWebcamViewers.GetOrAdd(machineId, _ => new ConcurrentDictionary<string, byte>());
             viewers[Context.ConnectionId] = 0;
 
@@ -209,6 +235,7 @@ namespace RemoteSupport.Hubs
 
         public async Task StopWebcamStream(string machineId)
         {
+            TryLog(machineId, "StopWebcamStream");
             await RemoveWebcamViewerFromMachineAsync(machineId, Context.ConnectionId);
         }
 
@@ -217,6 +244,7 @@ namespace RemoteSupport.Hubs
             if (!MachineConnections.TryGetValue(machineId, out var agentConnId))
                 throw new HubException("Agent not online");
 
+            TryLog(machineId, "WebcamSnapshot");
             await Clients.Client(agentConnId).SendAsync("RequestHdWebcamSnapshot", machineId, Context.ConnectionId);
         }
 
@@ -304,6 +332,7 @@ namespace RemoteSupport.Hubs
                 Context.ConnectionId,
                 filePath
             );
+            TryLog(machineId, "DownloadFile", $"File: {filePath}");
         }
 
         // Agent sends back directory listing; forward to waiting controller + caller client

@@ -11,7 +11,7 @@ import {
   HttpTransportType,
   LogLevel,
 } from "@microsoft/signalr";
-import { apiUrl, getHubUrlCandidates } from "../../config/apiConfig";
+import { apiUrl, authFetch, getAccessToken, getHubUrlCandidates } from "../../config/apiConfig";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -26,6 +26,8 @@ interface FsItem {
 
 interface BrowseResult {
   path: string;
+  sharedRoot?: string;
+  relativePath?: string;
   items: FsItem[];
   error?: string;
 }
@@ -62,13 +64,26 @@ function fmtDate(iso: string): string {
   } catch { return iso; }
 }
 
-function parseBreadcrumbs(path: string): { label: string; path: string }[] {
-  const parts = path.replace(/\//g, "\\").split("\\").filter(Boolean);
-  const crumbs: { label: string; path: string }[] = [];
-  let acc = "";
-  for (const part of parts) {
-    acc = acc ? `${acc}\\${part}` : part;
-    crumbs.push({ label: part, path: acc.endsWith("\\") ? acc : acc + "\\" });
+function parseBreadcrumbs(path: string, sharedRoot?: string): { label: string; path: string }[] {
+  const root = (sharedRoot ?? "").replace(/[\\/]+$/, "");
+  const normalized = path.replace(/[\\/]+$/, "");
+
+  // Always start from SharedFiles root
+  const crumbs: { label: string; path: string }[] = [
+    { label: "SharedFiles", path: root || "" },
+  ];
+
+  if (!root || !normalized.toLowerCase().startsWith(root.toLowerCase())) {
+    return crumbs;
+  }
+
+  const relative = normalized.slice(root.length).replace(/^[\\/]+/, "");
+  if (!relative) return crumbs;
+
+  let acc = root;
+  for (const part of relative.split(/[\\/]/).filter(Boolean)) {
+    acc = `${acc}\\${part}`;
+    crumbs.push({ label: part, path: acc });
   }
   return crumbs;
 }
@@ -125,22 +140,16 @@ export function DownloadFile({ machineName, machineId }: DownloadFileProps) {
   const mountRef = useRef(true);
   const [hubState, setHubState] = useState<"idle" | "connecting" | "connected" | "error">("idle");
 
-  // Browser
-  const [currentPath, setCurrentPath]   = useState("C:\\");
+  // Browser — chỉ trong SharedFiles trên agent
+  const [currentPath, setCurrentPath]   = useState("");
+  const [sharedRoot, setSharedRoot]     = useState("");
   const [browseResult, setBrowseResult] = useState<BrowseResult | null>(null);
   const [browsing, setBrowsing]         = useState(false);
   const [browseError, setBrowseError]   = useState<string | null>(null);
 
-  // Address bar editing
-  const [pathInput, setPathInput]       = useState("C:\\");
-  const [editingPath, setEditingPath]   = useState(false);
-
   // Downloads
   const downloadsRef = useRef<Map<string, DownloadTask>>(new Map());
   const [downloads, setDownloads]       = useState<DownloadTask[]>([]);
-
-  // Direct path download input
-  const [directPath, setDirectPath]     = useState("");
 
   // ── Hub connection ────────────────────────────────────────────────────
   const connectHub = useCallback(async () => {
@@ -148,7 +157,7 @@ export function DownloadFile({ machineName, machineId }: DownloadFileProps) {
     const candidates = getHubUrlCandidates();
     for (const url of candidates) {
       const conn = new HubConnectionBuilder()
-        .withUrl(url, { transport: HttpTransportType.WebSockets, skipNegotiation: true })
+        .withUrl(url, { transport: HttpTransportType.WebSockets, skipNegotiation: true, accessTokenFactory: getAccessToken })
         .withAutomaticReconnect()
         .configureLogging(LogLevel.Warning)
         .build();
@@ -206,24 +215,24 @@ export function DownloadFile({ machineName, machineId }: DownloadFileProps) {
     return () => { mountRef.current = false; connRef.current?.stop(); };
   }, [connectHub]);
 
-  // ── Browse ────────────────────────────────────────────────────────────
+  // ── Browse (SharedFiles only) ─────────────────────────────────────────
   const browse = useCallback(async (path: string) => {
     setBrowsing(true);
     setBrowseError(null);
     try {
-      const res = await fetch(apiUrl(`/files/${encodeURIComponent(machineId)}/browse?path=${encodeURIComponent(path)}`));
+      const res = await authFetch(apiUrl(`/files/${encodeURIComponent(machineId)}/browse?path=${encodeURIComponent(path)}`));
       if (!res.ok) { setBrowseError(`HTTP ${res.status}: ${await res.text()}`); return; }
       const data: BrowseResult = await res.json();
       if (data.error) { setBrowseError(data.error); return; }
       setBrowseResult(data);
       setCurrentPath(data.path);
-      setPathInput(data.path);
+      if (data.sharedRoot) setSharedRoot(data.sharedRoot);
     } catch (e: unknown) {
       setBrowseError(e instanceof Error ? e.message : "Network error");
     } finally { setBrowsing(false); }
   }, [machineId]);
 
-  useEffect(() => { browse("C:\\"); }, [browse]);
+  useEffect(() => { browse(""); }, [browse]);
 
   // ── Download ──────────────────────────────────────────────────────────
   const startDownload = useCallback(async (filePath: string) => {
@@ -258,12 +267,6 @@ export function DownloadFile({ machineName, machineId }: DownloadFileProps) {
     }
   }, [machineId, hubState]);
 
-  const handleDirectDownload = useCallback(async () => {
-    if (!directPath.trim()) return;
-    await startDownload(directPath.trim());
-    setDirectPath("");
-  }, [directPath, startDownload]);
-
   // ── Derived ───────────────────────────────────────────────────────────
   const sortedItems = useMemo(() => {
     if (!browseResult?.items) return [];
@@ -273,40 +276,42 @@ export function DownloadFile({ machineName, machineId }: DownloadFileProps) {
     });
   }, [browseResult]);
 
-  const crumbs = useMemo(() => parseBreadcrumbs(currentPath), [currentPath]);
+  const crumbs = useMemo(
+    () => parseBreadcrumbs(currentPath, sharedRoot || browseResult?.sharedRoot),
+    [currentPath, sharedRoot, browseResult?.sharedRoot],
+  );
 
   const goParent = () => {
+    const root = (sharedRoot || browseResult?.sharedRoot || "").replace(/[\\/]+$/, "");
     const trimmed = currentPath.replace(/[\\/]+$/, "");
-    const parent  = trimmed.slice(0, Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/") + 1));
-    if (parent) browse(parent || "C:\\");
+    if (!root || trimmed.toLowerCase() === root.toLowerCase()) {
+      browse("");
+      return;
+    }
+    const idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+    const parent = idx > 0 ? trimmed.slice(0, idx) : root;
+    // Không cho lên trên SharedFiles
+    if (root && !parent.toLowerCase().startsWith(root.toLowerCase())) {
+      browse("");
+      return;
+    }
+    browse(parent || "");
   };
 
   // ──────────────────────────────────────────────────────────────────────
   return (
     <div className="flex flex-col gap-4">
 
-      {/* ── Direct path download bar ──────────────────────────────────── */}
-      <div className="flex items-center gap-2 p-4 bg-[#0f1117] border border-[#1e2130] rounded-xl">
-        <Download className="w-4 h-4 text-[#4a5568] shrink-0" />
-        <input
-          type="text"
-          placeholder={`Enter full path on ${machineName}… e.g. C:\\Users\\Admin\\file.txt`}
-          value={directPath}
-          onChange={(e) => setDirectPath(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && handleDirectDownload()}
-          className="flex-1 bg-transparent text-sm text-white font-mono placeholder-[#4a5568]
-                     focus:outline-none"
-        />
-        <button
-          onClick={handleDirectDownload}
-          disabled={!directPath.trim() || hubState !== "connected"}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700
-                     text-white text-sm rounded-lg transition-colors
-                     disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-        >
-          <Download className="w-3.5 h-3.5" /> Download
-        </button>
-        {/* Hub badge */}
+      {/* Privacy notice + hub status */}
+      <div className="flex items-center gap-3 p-3.5 bg-[#0f1117] border border-[#1e2130] rounded-xl">
+        <FolderOpen className="w-4 h-4 text-blue-400 shrink-0" />
+        <div className="flex-1 min-w-0">
+          <p className="text-sm text-white">Thư mục chia sẻ SharedFiles</p>
+          <p className="text-xs text-[#8b95a8] truncate">
+            Chỉ xem và tải file trong thư mục này trên {machineName}
+            {sharedRoot ? ` — ${sharedRoot}` : ""}
+          </p>
+        </div>
         {hubState === "connected" && (
           <span className="flex items-center gap-1 text-emerald-400 text-xs shrink-0">
             <Wifi className="w-3 h-3" /> Live
@@ -330,11 +335,11 @@ export function DownloadFile({ machineName, machineId }: DownloadFileProps) {
       {/* ── File browser ─────────────────────────────────────────────── */}
       <div className="bg-[#0f1117] border border-[#1e2130] rounded-xl overflow-hidden">
 
-        {/* Toolbar + address bar */}
+        {/* Toolbar + breadcrumbs */}
         <div className="flex items-center gap-2 px-3 py-2.5 border-b border-[#1e2130] bg-[#141720]">
           <button
-            onClick={() => browse("C:\\")}
-            title="Go to C:\"
+            onClick={() => browse("")}
+            title="SharedFiles root"
             className="p-1.5 rounded hover:bg-[#1e2535] text-[#4a5568] hover:text-white transition-colors"
           >
             <Home className="w-3.5 h-3.5" />
@@ -347,7 +352,7 @@ export function DownloadFile({ machineName, machineId }: DownloadFileProps) {
             <HardDrive className="w-3.5 h-3.5" />
           </button>
           <button
-            onClick={() => browse(currentPath)}
+            onClick={() => browse(currentPath || "")}
             disabled={browsing}
             title="Refresh"
             className="p-1.5 rounded hover:bg-[#1e2535] text-[#4a5568] hover:text-white
@@ -356,41 +361,21 @@ export function DownloadFile({ machineName, machineId }: DownloadFileProps) {
             <RefreshCw className={`w-3.5 h-3.5 ${browsing ? "animate-spin" : ""}`} />
           </button>
 
-          {/* Breadcrumb / editable path */}
           <div className="flex-1 min-w-0">
-            {editingPath ? (
-              <input
-                autoFocus
-                type="text"
-                value={pathInput}
-                onChange={(e) => setPathInput(e.target.value)}
-                onBlur={() => setEditingPath(false)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") { browse(pathInput); setEditingPath(false); }
-                  if (e.key === "Escape") setEditingPath(false);
-                }}
-                className="w-full bg-[#0a0c10] border border-blue-500/50 rounded px-2 py-0.5
-                           text-xs font-mono text-white focus:outline-none"
-              />
-            ) : (
-              <div
-                className="flex items-center gap-0.5 overflow-x-auto cursor-text"
-                onClick={() => setEditingPath(true)}
-              >
-                {crumbs.map((c, i) => (
-                  <span key={c.path} className="flex items-center gap-0.5 shrink-0">
-                    {i > 0 && <ChevronRight className="w-3 h-3 text-[#2a3040]" />}
-                    <button
-                      onClick={(e) => { e.stopPropagation(); browse(c.path); }}
-                      className="text-xs text-[#8b95a8] hover:text-white transition-colors px-1
-                                 rounded hover:bg-[#1e2535] font-mono whitespace-nowrap"
-                    >
-                      {c.label}
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
+            <div className="flex items-center gap-0.5 overflow-x-auto">
+              {crumbs.map((c, i) => (
+                <span key={`${c.path}-${i}`} className="flex items-center gap-0.5 shrink-0">
+                  {i > 0 && <ChevronRight className="w-3 h-3 text-[#2a3040]" />}
+                  <button
+                    onClick={() => browse(i === 0 ? "" : c.path)}
+                    className="text-xs text-[#8b95a8] hover:text-white transition-colors px-1
+                               rounded hover:bg-[#1e2535] font-mono whitespace-nowrap"
+                  >
+                    {c.label}
+                  </button>
+                </span>
+              ))}
+            </div>
           </div>
         </div>
 

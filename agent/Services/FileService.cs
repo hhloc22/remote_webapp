@@ -1,6 +1,5 @@
 using System;
 using System.Threading.Tasks;
-using System.Text;
 using System.Text.Json;
 using System.IO;
 using System.Linq;
@@ -14,46 +13,116 @@ public class FileService
     // ── Chunk size: 512 KB per SignalR message ─────────────────────────────
     private const int ChunkSize = 512 * 1024;
 
-    private static string NormalizeBrowsePath(string path)
+    /// <summary>
+    /// Thư mục chia sẻ cố định cạnh agent.exe (hoặc thư mục chạy).
+    /// Client chỉ được browse/download trong phạm vi này.
+    /// </summary>
+    public static string GetSharedRoot()
     {
-        if (string.IsNullOrWhiteSpace(path))
-            return @"C:\";
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "SharedFiles"));
+        Directory.CreateDirectory(root);
+        return root;
+    }
 
-        path = path.Trim();
+    /// <summary>
+    /// Resolve path yêu cầu về đường dẫn tuyệt đối nằm trong SharedFiles.
+    /// </summary>
+    public static bool TryResolveSharedPath(string? requested, out string fullPath, out string? error)
+    {
+        var root = GetSharedRoot();
+        var rootFull = Path.GetFullPath(root).TrimEnd('\\', '/');
+        var rootPrefix = rootFull + Path.DirectorySeparatorChar;
 
-        // Keep drive roots intact: "D:" and "D:\" should stay as "D:\"
-        if (path.Length == 2 && char.IsLetter(path[0]) && path[1] == ':')
-            return path + "\\";
-        if (path.Length == 3 && char.IsLetter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
-            return path[..2] + "\\";
+        if (string.IsNullOrWhiteSpace(requested)
+            || requested.Trim() is "." or "\\" or "/" or "SharedFiles")
+        {
+            fullPath = rootFull;
+            error = null;
+            return true;
+        }
 
-        // For non-root paths, remove trailing separators for consistency
-        return path.TrimEnd('\\', '/');
+        var raw = requested.Trim();
+        string candidate;
+        try
+        {
+            if (Path.IsPathRooted(raw))
+                candidate = Path.GetFullPath(raw);
+            else
+                candidate = Path.GetFullPath(Path.Combine(rootFull, raw));
+        }
+        catch (Exception ex)
+        {
+            fullPath = rootFull;
+            error = $"Invalid path: {ex.Message}";
+            return false;
+        }
+
+        candidate = candidate.TrimEnd('\\', '/');
+        if (!candidate.Equals(rootFull, StringComparison.OrdinalIgnoreCase)
+            && !candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            fullPath = rootFull;
+            error = "Access denied: chỉ được truy cập thư mục SharedFiles";
+            return false;
+        }
+
+        fullPath = candidate;
+        error = null;
+        return true;
+    }
+
+    private static string ToRelativeDisplay(string fullPath, string root)
+    {
+        var rootFull = Path.GetFullPath(root).TrimEnd('\\', '/');
+        var full = Path.GetFullPath(fullPath).TrimEnd('\\', '/');
+        if (full.Equals(rootFull, StringComparison.OrdinalIgnoreCase))
+            return "SharedFiles";
+
+        var prefix = rootFull + Path.DirectorySeparatorChar;
+        if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return "SharedFiles\\" + full[prefix.Length..];
+
+        return "SharedFiles";
     }
 
     private static bool ShouldShowDirectory(DirectoryInfo info)
     {
         var attrs = info.Attributes;
-        // Hide OS-managed/system folders that are usually inaccessible for remote browsing.
         if (attrs.HasFlag(FileAttributes.System) || attrs.HasFlag(FileAttributes.Hidden))
             return false;
         return true;
     }
 
-    // ── Browse directory ───────────────────────────────────────────────────
+    // ── Browse directory (chỉ trong SharedFiles) ───────────────────────────
     public Task<object> BrowseDirectoryAsync(string path)
     {
-        path = NormalizeBrowsePath(path);
+        var root = GetSharedRoot();
 
-        if (!Directory.Exists(path))
-            return Task.FromResult<object>(new { error = "Directory not found", path });
+        if (!TryResolveSharedPath(path, out var resolved, out var resolveError))
+            return Task.FromResult<object>(new
+            {
+                error = resolveError,
+                path = root,
+                sharedRoot = root,
+                relativePath = "SharedFiles",
+                items = Array.Empty<object>(),
+            });
+
+        if (!Directory.Exists(resolved))
+            return Task.FromResult<object>(new
+            {
+                error = "Directory not found",
+                path = resolved,
+                sharedRoot = root,
+                relativePath = ToRelativeDisplay(resolved, root),
+                items = Array.Empty<object>(),
+            });
 
         var items = new List<object>();
 
         try
         {
-            // Directories first
-            foreach (var d in Directory.GetDirectories(path))
+            foreach (var d in Directory.GetDirectories(resolved))
             {
                 try
                 {
@@ -63,31 +132,30 @@ public class FileService
 
                     items.Add(new
                     {
-                        name          = info.Name,
-                        fullPath      = info.FullName,
-                        isDirectory   = true,
-                        size          = (long)0,
-                        lastModified  = info.LastWriteTimeUtc.ToString("O"),
-                        extension     = (string?)null,
+                        name = info.Name,
+                        fullPath = info.FullName,
+                        isDirectory = true,
+                        size = (long)0,
+                        lastModified = info.LastWriteTimeUtc.ToString("O"),
+                        extension = (string?)null,
                     });
                 }
                 catch { /* skip inaccessible */ }
             }
 
-            // Files
-            foreach (var f in Directory.GetFiles(path))
+            foreach (var f in Directory.GetFiles(resolved))
             {
                 try
                 {
                     var info = new FileInfo(f);
                     items.Add(new
                     {
-                        name          = info.Name,
-                        fullPath      = info.FullName,
-                        isDirectory   = false,
-                        size          = info.Length,
-                        lastModified  = info.LastWriteTimeUtc.ToString("O"),
-                        extension     = info.Extension.ToLowerInvariant(),
+                        name = info.Name,
+                        fullPath = info.FullName,
+                        isDirectory = false,
+                        size = info.Length,
+                        lastModified = info.LastWriteTimeUtc.ToString("O"),
+                        extension = info.Extension.ToLowerInvariant(),
                     });
                 }
                 catch { /* skip inaccessible */ }
@@ -95,22 +163,37 @@ public class FileService
         }
         catch (UnauthorizedAccessException)
         {
-            return Task.FromResult<object>(new { error = "Access denied", path });
+            return Task.FromResult<object>(new
+            {
+                error = "Access denied",
+                path = resolved,
+                sharedRoot = root,
+                relativePath = ToRelativeDisplay(resolved, root),
+                items = Array.Empty<object>(),
+            });
         }
         catch (Exception ex)
         {
-            return Task.FromResult<object>(new { error = ex.Message, path });
+            return Task.FromResult<object>(new
+            {
+                error = ex.Message,
+                path = resolved,
+                sharedRoot = root,
+                relativePath = ToRelativeDisplay(resolved, root),
+                items = Array.Empty<object>(),
+            });
         }
 
-        return Task.FromResult<object>(new { path, items });
+        return Task.FromResult<object>(new
+        {
+            path = resolved,
+            sharedRoot = root,
+            relativePath = ToRelativeDisplay(resolved, root),
+            items,
+        });
     }
 
-    // ── Chunked streaming download ─────────────────────────────────────────
-    /// <summary>
-    /// Reads the file in chunks and sends each chunk via SignalR.
-    /// Hub method "OnFileChunk" is invoked on the backend with:
-    ///   (machineId, requestId, targetConnId, chunkIndex, totalChunks, base64Data, fileName)
-    /// </summary>
+    // ── Chunked streaming download (chỉ file trong SharedFiles) ────────────
     public async Task StreamFileAsync(
         string filePath,
         string machineId,
@@ -118,17 +201,24 @@ public class FileService
         string targetConnId,
         HubConnection connection)
     {
-        if (!File.Exists(filePath))
+        if (!TryResolveSharedPath(filePath, out var resolved, out var resolveError))
+        {
+            await connection.InvokeAsync("OnFileChunkError", machineId, requestId, targetConnId,
+                resolveError ?? "Access denied");
+            return;
+        }
+
+        if (!File.Exists(resolved))
         {
             await connection.InvokeAsync("OnFileChunkError", machineId, requestId, targetConnId, "File not found");
             return;
         }
 
-        var fileName = Path.GetFileName(filePath);
+        var fileName = Path.GetFileName(resolved);
         long fileSize;
         try
         {
-            fileSize = new FileInfo(filePath).Length;
+            fileSize = new FileInfo(resolved).Length;
         }
         catch (UnauthorizedAccessException)
         {
@@ -141,7 +231,7 @@ public class FileService
 
         try
         {
-            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            using var fs = new FileStream(resolved, FileMode.Open, FileAccess.Read, FileShare.Read,
                 bufferSize: ChunkSize, useAsync: true);
 
             var buffer = new byte[ChunkSize];
@@ -174,62 +264,24 @@ public class FileService
 
     // ── Legacy helpers (kept for backward compat) ─────────────────────────
     public Task<object> ListFilesAsync(string payload)
-    {
-        var dir = string.IsNullOrWhiteSpace(payload) ? Directory.GetCurrentDirectory() : payload;
-        if (!Directory.Exists(dir))
-            return Task.FromResult<object>(new { error = "Directory not found" });
-
-        var files = Directory.GetFiles(dir)
-            .Select(f => new FileInfo(f))
-            .Select(f => new { f.Name, f.Length, f.CreationTime, f.LastWriteTime })
-            .ToList();
-        return Task.FromResult<object>(files);
-    }
+        => BrowseDirectoryAsync(payload);
 
     public async Task<object> DownloadFileAsync(string payload)
     {
-        if (!File.Exists(payload))
+        if (!TryResolveSharedPath(payload, out var resolved, out var error))
+            return new { error };
+
+        if (!File.Exists(resolved))
             return new { error = "File not found" };
 
-        var bytes = await File.ReadAllBytesAsync(payload);
+        var bytes = await File.ReadAllBytesAsync(resolved);
         var base64 = Convert.ToBase64String(bytes);
-        return new { fileName = Path.GetFileName(payload), data = base64 };
+        return new { fileName = Path.GetFileName(resolved), data = base64 };
     }
 
-    public async Task<object> UploadFileAsync(string payload)
-    {
-        try
-        {
-            var obj = JsonSerializer.Deserialize<UploadFilePayload>(payload);
-            if (obj == null) return new { error = "Invalid payload" };
-            var bytes = Convert.FromBase64String(obj.Data);
-            await File.WriteAllBytesAsync(obj.Path, bytes);
-            return new { status = "uploaded", path = obj.Path };
-        }
-        catch (Exception ex)
-        {
-            return new { error = ex.Message };
-        }
-    }
+    public Task<object> UploadFileAsync(string payload)
+        => Task.FromResult<object>(new { error = "Upload is disabled. SharedFiles is read-only for clients." });
 
     public Task<object> DeleteFileAsync(string payload)
-    {
-        try
-        {
-            if (!File.Exists(payload))
-                return Task.FromResult<object>(new { error = "File not found" });
-            File.Delete(payload);
-            return Task.FromResult<object>(new { status = "deleted", path = payload });
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult<object>(new { error = ex.Message });
-        }
-    }
-
-    private class UploadFilePayload
-    {
-        public string Path { get; set; } = "";
-        public string Data { get; set; } = "";
-    }
+        => Task.FromResult<object>(new { error = "Delete is disabled. SharedFiles is read-only for clients." });
 }

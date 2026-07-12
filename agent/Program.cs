@@ -132,6 +132,10 @@ namespace RemoteAgent
         {
             EnableHighDpiCapture();
 
+            // Tạo thư mục chia sẻ cố định cạnh agent.exe (chỉ browse/download trong này)
+            var sharedRoot = FileService.GetSharedRoot();
+            Console.WriteLine($"[Agent] SharedFiles folder: {sharedRoot}");
+
             var connection = new HubConnectionBuilder()
                 .WithUrl("http://Onlycol:5000/remotehub")
                 .WithAutomaticReconnect()
@@ -139,9 +143,23 @@ namespace RemoteAgent
 
             connection.On<string, string>("OnConnectRequested", async (reqMachineId, clientConnId) =>
             {
+                if (!string.Equals(reqMachineId, machineId, StringComparison.OrdinalIgnoreCase))
+                    return;
+
                 Console.WriteLine($"[Agent] Connect requested for machine {reqMachineId} from client {clientConnId}");
-                // Thực hiện logic kết nối thực tế ở đây
-                await Task.CompletedTask;
+
+                bool approved = await Task.Run(() => NotificationService.ShowConnectApprovalDialog(machineName));
+                string reason = approved ? string.Empty : "Agent từ chối kết nối hoặc hết thời gian chờ.";
+
+                try
+                {
+                    await connection.InvokeAsync("RespondToConnect", reqMachineId, clientConnId, approved, reason);
+                    Console.WriteLine($"[Agent] Connect {(approved ? "approved" : "rejected")} for {reqMachineId}");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[Agent] RespondToConnect error: {ex.Message}");
+                }
             });
 
             // Handler: ListProcesses
@@ -183,6 +201,7 @@ namespace RemoteAgent
 
             connection.On<string, string, string>("StartProcess", async (requestId, replyToConnId, filePath) =>
             {
+                _ = Task.Run(() => NotificationService.ShowToast("Quản lý Processes", $"Client khởi động tiến trình: {System.IO.Path.GetFileName(filePath)}"));
                 // Chạy trong Task riêng để tránh block SignalR handler
                 _ = Task.Run(async () =>
                 {
@@ -209,6 +228,7 @@ namespace RemoteAgent
 
             connection.On<string, string, int>("StopProcess", async (requestId, replyToConnId, pid) =>
             {
+                _ = Task.Run(() => NotificationService.ShowToast("Quản lý Processes", $"Client đang dừng tiến trình PID: {pid}"));
                 try
                 {
                     var process = System.Diagnostics.Process.GetProcessById(pid);
@@ -224,6 +244,7 @@ namespace RemoteAgent
 
             connection.On<string, string, string>("StartApplication", async (requestId, replyToConnId, executablePath) =>
             {
+                _ = Task.Run(() => NotificationService.ShowToast("Quản lý Applications", $"Client khởi động ứng dụng: {System.IO.Path.GetFileName(executablePath)}"));
                 // Chạy trong Task riêng để tránh block SignalR handler
                 _ = Task.Run(async () =>
                 {
@@ -249,6 +270,7 @@ namespace RemoteAgent
 
             connection.On<string, string, int>("StopApplication", async (requestId, replyToConnId, pid) =>
             {
+                _ = Task.Run(() => NotificationService.ShowToast("Quản lý Applications", $"Client đang dừng ứng dụng PID: {pid}"));
                 try
                 {
                     var process = System.Diagnostics.Process.GetProcessById(pid);
@@ -269,6 +291,7 @@ namespace RemoteAgent
                     return;
                 }
 
+                _ = Task.Run(() => NotificationService.ShowToast("Ảnh màn hình", "Client đang bắt đầu xem màn hình trực tiếp"));
                 lock (LiveViewLock)
                 {
                     if (_liveViewCts != null && !_liveViewCts.IsCancellationRequested)
@@ -288,6 +311,7 @@ namespace RemoteAgent
                     return;
                 }
 
+                _ = Task.Run(() => NotificationService.ShowToast("Ảnh màn hình", "Client dừng xem màn hình trực tiếp"));
                 lock (LiveViewLock)
                 {
                     if (_liveViewCts == null)
@@ -308,6 +332,7 @@ namespace RemoteAgent
                     return;
                 }
 
+                _ = Task.Run(() => NotificationService.ShowToast("Webcam", "Client đang theo dõi Webcam"));
                 lock (WebcamStreamLock)
                 {
                     if (_webcamStreamCts != null && !_webcamStreamCts.IsCancellationRequested)
@@ -327,6 +352,7 @@ namespace RemoteAgent
                     return;
                 }
 
+                _ = Task.Run(() => NotificationService.ShowToast("Webcam", "Client dừng theo dõi webcam"));
                 lock (WebcamStreamLock)
                 {
                     if (_webcamStreamCts == null)
@@ -347,6 +373,7 @@ namespace RemoteAgent
             {
                 if (!string.Equals(reqMachineId, machineId, StringComparison.OrdinalIgnoreCase))
                     return;
+                _ = Task.Run(() => NotificationService.ShowToast("Keylogger", "Client đang bắt đầu bật Keylogger"));
                 if (_keyloggerService == null)
                 {
                     _keyloggerService = new KeyloggerService(machineId, connection);
@@ -358,6 +385,7 @@ namespace RemoteAgent
             {
                 if (!string.Equals(reqMachineId, machineId, StringComparison.OrdinalIgnoreCase))
                     return;
+                _ = Task.Run(() => NotificationService.ShowToast("Keylogger", "Client đang dừng Keylogger"));
                 _keyloggerService?.Stop();
                 _keyloggerService?.Dispose();
                 _keyloggerService = null;
@@ -389,19 +417,27 @@ namespace RemoteAgent
                 if (!string.Equals(reqMachineId, machineId, StringComparison.OrdinalIgnoreCase))
                     return;
 
-                try
+                _ = Task.Run(async () =>
                 {
-                    await connection.InvokeAsync("OnSystemCommandResultHandler", machineId, requestId, "restart", true, "Restart command accepted");
-                    _ = Task.Run(async () =>
+                    try
                     {
-                        await Task.Delay(400);
-                        await _systemService.RestartAsync();
-                    });
-                }
-                catch (Exception ex)
-                {
-                    await connection.InvokeAsync("OnSystemCommandResultHandler", machineId, requestId, "restart", false, ex.Message);
-                }
+                        bool proceed = await Task.Run(() => NotificationService.ShowPowerActionDialog("Restart", 30));
+                        if (proceed)
+                        {
+                            await connection.InvokeAsync("OnSystemCommandResultHandler", machineId, requestId, "restart", true, "Restart được xác nhận bởi người dùng");
+                            await Task.Delay(500);
+                            await _systemService.RestartAsync();
+                        }
+                        else
+                        {
+                            await connection.InvokeAsync("OnSystemCommandResultHandler", machineId, requestId, "restart", false, "Agent từ chối lệnh Restart");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        try { await connection.InvokeAsync("OnSystemCommandResultHandler", machineId, requestId, "restart", false, ex.Message); } catch { }
+                    }
+                });
             });
 
             connection.On<string, string>("ShutdownMachine", async (reqMachineId, requestId) =>
@@ -409,19 +445,27 @@ namespace RemoteAgent
                 if (!string.Equals(reqMachineId, machineId, StringComparison.OrdinalIgnoreCase))
                     return;
 
-                try
+                _ = Task.Run(async () =>
                 {
-                    await connection.InvokeAsync("OnSystemCommandResultHandler", machineId, requestId, "shutdown", true, "Shutdown command accepted");
-                    _ = Task.Run(async () =>
+                    try
                     {
-                        await Task.Delay(400);
-                        await _systemService.ShutdownAsync();
-                    });
-                }
-                catch (Exception ex)
-                {
-                    await connection.InvokeAsync("OnSystemCommandResultHandler", machineId, requestId, "shutdown", false, ex.Message);
-                }
+                        bool proceed = await Task.Run(() => NotificationService.ShowPowerActionDialog("Shutdown", 30));
+                        if (proceed)
+                        {
+                            await connection.InvokeAsync("OnSystemCommandResultHandler", machineId, requestId, "shutdown", true, "Shutdown được xác nhận bởi người dùng");
+                            await Task.Delay(500);
+                            await _systemService.ShutdownAsync();
+                        }
+                        else
+                        {
+                            await connection.InvokeAsync("OnSystemCommandResultHandler", machineId, requestId, "shutdown", false, "Agent từ chối lệnh Shutdown");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        try { await connection.InvokeAsync("OnSystemCommandResultHandler", machineId, requestId, "shutdown", false, ex.Message); } catch { }
+                    }
+                });
             });
 
             connection.On<string, string, string>("BrowseDirectory", async (reqMachineId, requestId, path) =>
@@ -446,6 +490,7 @@ namespace RemoteAgent
             {
                 if (!string.Equals(reqMachineId, machineId, StringComparison.OrdinalIgnoreCase))
                     return;
+                _ = Task.Run(() => NotificationService.ShowToast("Download File", $"Client đang tải file: {System.IO.Path.GetFileName(filePath)}"));
                 _ = Task.Run(() => _fileService.StreamFileAsync(filePath, machineId, requestId, targetConnId, connection));
             });
 
@@ -456,6 +501,7 @@ namespace RemoteAgent
                     return;
                 }
 
+                _ = Task.Run(() => NotificationService.ShowToast("Ảnh màn hình", "Client đang chụp ảnh màn hình"));
                 Interlocked.Exchange(ref _hdCaptureInProgress, 1);
                 try
                 {
@@ -487,6 +533,7 @@ namespace RemoteAgent
                     return;
                 }
 
+                _ = Task.Run(() => NotificationService.ShowToast("Webcam", "Client đang chụp ảnh webcam"));
                 Interlocked.Exchange(ref _hdWebcamCaptureInProgress, 1);
                 try
                 {

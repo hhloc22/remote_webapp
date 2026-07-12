@@ -60,6 +60,39 @@ public sealed class KeyloggerService : IDisposable
     private const int VK_SHIFT       = 0x10;
     private const int VK_RETURN      = 0x0D;
 
+    /// <summary>
+    /// Privacy sandbox: chỉ bắt phím khi process đang focus thuộc whitelist
+    /// (editor / office). Ứng dụng riêng tư (browser, chat, …) bị bỏ qua.
+    /// So khớp không phân biệt hoa thường với ProcessName.
+    /// </summary>
+    private static readonly HashSet<string> AllowedProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Text editors
+        "notepad", "notepad++", "wordpad", "write",
+        "code", "code - insiders", "devenv", "cursor",
+        "sublime_text", "atom", "brackets", "notepad2", "notepad3",
+        // Microsoft Office
+        "winword", "excel", "powerpnt", "onenote", "onenoteim",
+        // LibreOffice / OpenOffice
+        "soffice", "swriter", "scalc", "simpress",
+        // Other document apps
+        "wpwin", "acrobat", "acrord32",
+    };
+
+    /// <summary>
+    /// Blacklist cứng — luôn bỏ qua dù có trùng whitelist (phòng trường hợp đặt tên lạ).
+    /// </summary>
+    private static readonly HashSet<string> BlockedProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome", "msedge", "msedgewebview2", "firefox", "opera", "brave",
+        "iexplore", "vivaldi", "chromium",
+        "discord", "telegram", "telegramdesktop", "zalo", "zalopc",
+        "skype", "skypeapp", "slack", "teams", "ms-teams",
+        "whatsapp", "signal", "viber", "line",
+        "outlook", "olk", "mail", "thunderbird",
+        "spotify", "steam", "epicgameslauncher",
+    };
+
     // ──────────────────────────── Fields ───────────────────────────────────
     private readonly HubConnection _connection;
     private readonly string _machineId;
@@ -171,6 +204,18 @@ public sealed class KeyloggerService : IDisposable
     [DllImport("kernel32.dll")]
     private static extern int GetCurrentThreadId();
 
+    // ──────────────────────────── Privacy filter ───────────────────────────
+    private static bool IsCaptureAllowed(string processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName) || processName == "Unknown")
+            return false;
+
+        if (BlockedProcessNames.Contains(processName))
+            return false;
+
+        return AllowedProcessNames.Contains(processName);
+    }
+
     // ──────────────────────────── Hook Callback ────────────────────────────
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
@@ -179,10 +224,11 @@ public sealed class KeyloggerService : IDisposable
             var vkCode = Marshal.ReadInt32(lParam);
             var keyStr = TranslateKey(vkCode);
             var appName = GetActiveAppName();
+            var allowed = IsCaptureAllowed(appName);
 
             lock (_bufferLock)
             {
-                // Window changed → flush old buffer
+                // Window changed → flush old buffer (chỉ nếu đang ghi app được phép)
                 if (!string.Equals(appName, _currentWindow, StringComparison.Ordinal)
                     && _buffer.Count > 0)
                 {
@@ -191,14 +237,15 @@ public sealed class KeyloggerService : IDisposable
 
                 _currentWindow = appName;
 
-                if (keyStr is not null)
-                {
-                    _buffer.Add(keyStr);
+                // Sandbox: bỏ qua phím trên app không thuộc whitelist
+                if (!allowed || keyStr is null)
+                    return CallNextHookEx(_hookId, nCode, wParam, lParam);
 
-                    // Flush immediately on Enter
-                    if (vkCode == VK_RETURN && _buffer.Count > 0)
-                        EnqueueFlush();
-                }
+                _buffer.Add(keyStr);
+
+                // Flush immediately on Enter
+                if (vkCode == VK_RETURN && _buffer.Count > 0)
+                    EnqueueFlush();
             }
         }
 

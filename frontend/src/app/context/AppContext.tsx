@@ -18,13 +18,11 @@ interface AppContextType {
   machines: Machine[];
   connectedSessions: ConnectedSession[];
   activeSessionId: string | null;
-  currentUser: { name: string; email: string };
   addMachine: (machine: Omit<Machine, "id">) => void;
   deleteMachine: (id: string) => void;
   connectMachine: (machine: Machine) => void;
   disconnectSession: (machineId: string) => void;
   setActiveSession: (machineId: string) => void;
-  signOut: () => void;
 }
 
 const AppContext = createContext<AppContextType | null>(null);
@@ -40,7 +38,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [machines, setMachines] = useState<Machine[]>(initialMachines);
   const [connectedSessions, setConnectedSessions] = useState<ConnectedSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [currentUser] = useState({ name: "Admin User", email: "admin@remotehub.io" });
 
   const addMachine = useCallback((machine: Omit<Machine, "id">) => {
     const id = `m${Date.now()}`;
@@ -77,24 +74,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setActiveSessionId(machineId);
   }, []);
 
-  const signOut = useCallback(() => {
-    setConnectedSessions([]);
-    setActiveSessionId(null);
-  }, []);
-
   return (
     <AppContext.Provider
       value={{
         machines,
         connectedSessions,
         activeSessionId,
-        currentUser,
         addMachine,
         deleteMachine,
         connectMachine,
         disconnectSession,
         setActiveSession,
-        signOut,
       }}
     >
       {children}

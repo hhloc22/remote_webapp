@@ -1,19 +1,35 @@
+using System;
+using System.Security.Claims;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using RemoteSupport.Hubs;
-using System;
-using System.Text.Json;
-using System.Threading.Tasks;
+using RemoteSupport.Models;
+using RemoteSupport.Services;
 
 namespace RemoteSupport.Controllers
 {
     [ApiController]
     [Route("api/files")]
+    [Authorize]
     public class FileController : ControllerBase
     {
         private readonly IHubContext<RemoteHub> _hub;
+        private readonly LogService _logService;
 
-        public FileController(IHubContext<RemoteHub> hub) => _hub = hub;
+        public FileController(IHubContext<RemoteHub> hub, LogService logService)
+        {
+            _hub        = hub;
+            _logService = logService;
+        }
+
+        private void WriteLog(string agentId, string actionName, string details, DateTime start)
+        {
+            if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid)) return;
+            _logService.Add(new Log { UserId = uid, AgentId = agentId, ActionName = actionName, Details = details, Start = start, End = DateTime.UtcNow });
+        }
 
         // ── Browse directory ───────────────────────────────────────────────
         // GET api/files/{machineId}/browse?path=C:\Users
@@ -23,7 +39,7 @@ namespace RemoteSupport.Controllers
             if (!RemoteHub.MachineConnections.TryGetValue(machineId, out var agentConnId))
                 return NotFound("Agent not online");
 
-            var browseDirectory = string.IsNullOrWhiteSpace(path) ? @"C:\" : path;
+            var browseDirectory = string.IsNullOrWhiteSpace(path) ? "" : path;
             var requestId = Guid.NewGuid().ToString();
             var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 

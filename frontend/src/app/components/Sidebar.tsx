@@ -1,13 +1,137 @@
-import { Monitor, LayoutDashboard, LogOut, User, Wifi, X } from "lucide-react";
+import { useState } from "react";
+import { Monitor, LayoutDashboard, LogOut, User, Wifi, X, Users, KeyRound, Eye, EyeOff, Loader2 } from "lucide-react";
 import { useNavigate, useLocation } from "react-router";
+import axios from "axios";
 import { useAppContext } from "../context/AppContext";
+import { useAuth } from "../context/AuthContext";
+import { apiUrl } from "../config/apiConfig";
 
+// ── Change Password Modal (teacher only) ──────────────────────────────────────
+function ChangePasswordModal({ onClose }: { onClose: () => void }) {
+  const [currentPw,  setCurrentPw]  = useState("");
+  const [newPw,      setNewPw]      = useState("");
+  const [confirmPw,  setConfirmPw]  = useState("");
+  const [showCur,    setShowCur]    = useState(false);
+  const [showNew,    setShowNew]    = useState(false);
+  const [showCon,    setShowCon]    = useState(false);
+  const [loading,    setLoading]    = useState(false);
+  const [error,      setError]      = useState("");
+  const [success,    setSuccess]    = useState("");
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(""); setSuccess("");
+
+    if (!currentPw || !newPw || !confirmPw) {
+      setError("Vui lòng điền đầy đủ tất cả các trường."); return;
+    }
+    if (newPw !== confirmPw) {
+      setError("Mật khẩu mới và xác nhận không khớp."); return;
+    }
+
+    setLoading(true);
+    try {
+      await axios.post(apiUrl("/auth/change-password"), {
+        currentPassword: currentPw,
+        newPassword:     newPw,
+      });
+      setSuccess("Đổi mật khẩu thành công!");
+      setTimeout(onClose, 1200);
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+        "Đổi mật khẩu thất bại.";
+      setError(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const pwField = (
+    label: string,
+    value: string,
+    onChange: (v: string) => void,
+    show: boolean,
+    setShow: (v: boolean) => void,
+    autoComplete: string,
+  ) => (
+    <div className="flex flex-col gap-1.5">
+      <label className="text-xs font-medium text-[#8b95a8] uppercase tracking-wider">{label}</label>
+      <div className="relative">
+        <input
+          type={show ? "text" : "password"}
+          value={value}
+          onChange={e => onChange(e.target.value)}
+          autoComplete={autoComplete}
+          className="w-full bg-[#0f1117] border border-[#1e2130] rounded-lg px-3 py-2.5 pr-10 text-sm text-white placeholder-[#4a5568] outline-none focus:border-blue-500/60 focus:ring-1 focus:ring-blue-500/30 transition"
+        />
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={() => setShow(!show)}
+          className="absolute right-3 top-1/2 -translate-y-1/2 text-[#4a5568] hover:text-[#8b95a8] transition-colors"
+        >
+          {show ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+      <div className="bg-[#141720] border border-[#1e2130] rounded-xl w-full max-w-sm mx-4 shadow-2xl">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[#1e2130]">
+          <h3 className="text-white font-medium text-sm flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-blue-400" />
+            Đổi mật khẩu
+          </h3>
+          <button onClick={onClose} className="text-[#4a5568] hover:text-white transition-colors">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-4" noValidate>
+          {pwField("Mật khẩu hiện tại", currentPw, setCurrentPw, showCur, setShowCur, "current-password")}
+          {pwField("Mật khẩu mới",     newPw,      setNewPw,      showNew, setShowNew, "new-password")}
+          {pwField("Xác nhận mật khẩu", confirmPw, setConfirmPw, showCon, setShowCon, "new-password")}
+
+          {error   && <p className="text-red-400 text-xs bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">{error}</p>}
+          {success && <p className="text-emerald-400 text-xs bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2">{success}</p>}
+
+          <div className="flex gap-2 justify-end pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-lg text-sm text-[#8b95a8] hover:text-white hover:bg-[#1a1f2e] transition-colors"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white transition-colors"
+            >
+              {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Xác nhận
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ── Sidebar ───────────────────────────────────────────────────────────────────
 export function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { connectedSessions, activeSessionId, setActiveSession, disconnectSession, currentUser, signOut } = useAppContext();
+  const { connectedSessions, activeSessionId, setActiveSession, disconnectSession } = useAppContext();
+  const { user, logout, isAdmin } = useAuth();
+
+  const [showChangePw, setShowChangePw] = useState(false);
 
   const isDashboard = location.pathname === "/";
+  const isAccounts  = location.pathname === "/accounts";
 
   const handleSessionClick = (machineId: string) => {
     setActiveSession(machineId);
@@ -23,8 +147,8 @@ export function Sidebar() {
   };
 
   const handleSignOut = () => {
-    signOut();
-    navigate("/");
+    logout();
+    navigate("/login");
   };
 
   return (
@@ -61,6 +185,21 @@ export function Sidebar() {
           <LayoutDashboard className="w-4 h-4 shrink-0" />
           <span className="text-sm">Devices</span>
         </button>
+
+        {/* Admin: Quản lý tài khoản */}
+        {isAdmin && (
+          <button
+            onClick={() => navigate("/accounts")}
+            className={`flex items-center gap-2.5 px-3 py-2 rounded-lg w-full text-left transition-colors ${
+              isAccounts
+                ? "bg-violet-600/20 text-violet-400"
+                : "text-[#8b95a8] hover:text-white hover:bg-[#1a1f2e]"
+            }`}
+          >
+            <Users className="w-4 h-4 shrink-0" />
+            <span className="text-sm">Accounts</span>
+          </button>
+        )}
 
         {/* Connected Sessions */}
         {connectedSessions.length > 0 && (
@@ -107,9 +246,19 @@ export function Sidebar() {
             <User className="w-3.5 h-3.5 text-white" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-sm text-white truncate">{currentUser.name}</p>
-            <p className="text-[11px] text-[#4a5568] truncate">{currentUser.email}</p>
+            <p className="text-sm text-white truncate">{user?.username ?? "—"}</p>
+            <p className="text-[11px] text-[#4a5568] truncate capitalize">{user?.role}</p>
           </div>
+          {/* Change Password button — teacher only */}
+          {(user?.role === "teacher" || user?.role === "admin") && (
+            <button
+              onClick={() => setShowChangePw(true)}
+              title="Đổi mật khẩu"
+              className="shrink-0 p-1.5 rounded-lg text-[#4a5568] hover:text-blue-400 hover:bg-blue-500/10 transition-colors"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
         <button
           onClick={handleSignOut}
@@ -119,6 +268,9 @@ export function Sidebar() {
           <span className="text-sm">Sign Out</span>
         </button>
       </div>
+
+      {/* Change Password Modal */}
+      {showChangePw && <ChangePasswordModal onClose={() => setShowChangePw(false)} />}
     </aside>
   );
 }

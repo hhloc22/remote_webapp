@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Power, RefreshCw, AlertTriangle, CheckCircle, Cpu, HardDrive, MemoryStick, Wifi, Loader2 } from "lucide-react";
-import { apiUrl } from "../../config/apiConfig";
+import { Power, RefreshCw, AlertTriangle, CheckCircle, Cpu, HardDrive, MemoryStick, Loader2, Lock } from "lucide-react";
+import { apiUrl, authFetch } from "../../config/apiConfig";
+import { useAuth } from "../../context/AuthContext";
 
 type CommandStatus = "idle" | "confirming" | "sending" | "done";
 
@@ -26,6 +27,7 @@ type SystemControlProps = {
 };
 
 export function SystemControl({ machineName, machineIp, machineId }: SystemControlProps) {
+  const { isAdmin } = useAuth();
   const [pendingCommand, setPendingCommand] = useState<"restart" | "shutdown" | null>(null);
   const [commandStatus, setCommandStatus] = useState<CommandStatus>("idle");
   const [statusMessage, setStatusMessage] = useState("");
@@ -49,7 +51,7 @@ export function SystemControl({ machineName, machineIp, machineId }: SystemContr
     setLoadingInfo(true);
     setInfoError("");
     try {
-      const res = await fetch(apiUrl(`/agent/${machineId}/system-info`));
+      const res = await authFetch(apiUrl(`/agent/${machineId}/system-info`));
       if (!res.ok) {
         setInfoError(`HTTP ${res.status}: ${await res.text()}`);
         return;
@@ -82,12 +84,13 @@ export function SystemControl({ machineName, machineIp, machineId }: SystemContr
   }, [fetchSystemInfo]);
 
   const sendCommand = (cmd: "restart" | "shutdown") => {
+    if (!isAdmin) return;
     setPendingCommand(cmd);
     setCommandStatus("confirming");
   };
 
   const confirmCommand = async () => {
-    if (!pendingCommand) return;
+    if (!pendingCommand || !isAdmin) return;
 
     setCommandStatus("sending");
     setStatusMessage(`Sending ${pendingCommand} command to ${machineName}...`);
@@ -97,7 +100,7 @@ export function SystemControl({ machineName, machineIp, machineId }: SystemContr
         ? apiUrl(`/agent/${machineId}/system/restart`)
         : apiUrl(`/agent/${machineId}/system/shutdown`);
 
-      const res = await fetch(endpoint, { method: "POST" });
+      const res = await authFetch(endpoint, { method: "POST" });
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
@@ -139,7 +142,6 @@ export function SystemControl({ machineName, machineIp, machineId }: SystemContr
 
   return (
     <div className="flex flex-col gap-5">
-      {/* System Info */}
       <div className="bg-[#0f1117] border border-[#1e2130] rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[#1e2130] flex items-center gap-2">
           <Cpu className="w-4 h-4 text-blue-400" />
@@ -184,7 +186,6 @@ export function SystemControl({ machineName, machineIp, machineId }: SystemContr
         </div>
       </div>
 
-      {/* Resource Bars */}
       <div className="grid grid-cols-3 gap-4">
         {[
           { label: "CPU Usage", value: cpuUsage, color: "bg-blue-500", icon: <Cpu className="w-4 h-4 text-blue-400" /> },
@@ -206,14 +207,20 @@ export function SystemControl({ machineName, machineIp, machineId }: SystemContr
         ))}
       </div>
 
-      {/* Control Buttons */}
       <div className="bg-[#0f1117] border border-[#1e2130] rounded-xl p-5">
         <div className="flex items-center gap-2 mb-4">
           <AlertTriangle className="w-4 h-4 text-amber-400" />
           <p className="text-sm text-[#8b95a8]">System commands — use with caution</p>
         </div>
 
-        {commandStatus === "idle" && (
+        {!isAdmin && (
+          <div className="flex items-center gap-2 p-3.5 bg-[#1a1f2e] border border-[#1e2130] rounded-lg text-[#8b95a8] text-sm">
+            <Lock className="w-4 h-4 shrink-0" />
+            Restart / Shutdown chỉ dành cho tài khoản admin.
+          </div>
+        )}
+
+        {isAdmin && commandStatus === "idle" && (
           <div className="flex gap-3">
             <button
               onClick={() => sendCommand("restart")}
@@ -232,7 +239,7 @@ export function SystemControl({ machineName, machineIp, machineId }: SystemContr
           </div>
         )}
 
-        {commandStatus === "confirming" && (
+        {isAdmin && commandStatus === "confirming" && (
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2 p-3.5 bg-amber-500/10 border border-amber-500/20 rounded-lg">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
@@ -260,14 +267,14 @@ export function SystemControl({ machineName, machineIp, machineId }: SystemContr
           </div>
         )}
 
-        {commandStatus === "sending" && (
+        {isAdmin && commandStatus === "sending" && (
           <div className="flex items-center gap-3 p-3.5 bg-blue-500/10 border border-blue-500/20 rounded-lg">
             <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />
             <p className="text-sm text-blue-300">{statusMessage}</p>
           </div>
         )}
 
-        {commandStatus === "done" && (
+        {isAdmin && commandStatus === "done" && (
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3 p-3.5 bg-emerald-500/10 border border-emerald-500/20 rounded-lg">
               <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />

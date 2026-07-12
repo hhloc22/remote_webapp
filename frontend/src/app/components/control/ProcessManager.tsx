@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Search, RefreshCw } from "lucide-react";
-import { apiUrl } from "../../config/apiConfig";
+import { apiUrl, authFetch } from "../../config/apiConfig";
 
 interface Process {
   id: number;
@@ -35,7 +35,7 @@ export function ProcessManager({ machineName, machineId }: ProcessManagerProps) 
     if (!machineId) return;
     setRefreshing(true);
     try {
-      const res = await fetch(apiUrl(`/agent/${machineId}/processes`));
+      const res = await authFetch(apiUrl(`/agent/${machineId}/processes`));
       if (res.ok) {
         const data = await res.json();
         setProcesses(
@@ -60,7 +60,7 @@ export function ProcessManager({ machineName, machineId }: ProcessManagerProps) 
     if (!machineId) return;
     setRefreshing(true);
     try {
-      const res = await fetch(apiUrl(`/agent/${machineId}/applications`));
+      const res = await authFetch(apiUrl(`/agent/${machineId}/applications`));
       if (res.ok) {
         const data = await res.json();
         setApplications(
@@ -128,7 +128,7 @@ export function ProcessManager({ machineName, machineId }: ProcessManagerProps) 
 
     setStarting(true);
     try {
-      const res = await fetch(apiUrl(`/agent/${machineId}/processes/start`), {
+      const res = await authFetch(apiUrl(`/agent/${machineId}/processes/start`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ filePath: filePath.trim() }),
@@ -158,7 +158,7 @@ export function ProcessManager({ machineName, machineId }: ProcessManagerProps) 
 
     setStoppingPid(pid);
     try {
-      const res = await fetch(apiUrl(`/agent/${machineId}/processes/${pid}/stop`), {
+      const res = await authFetch(apiUrl(`/agent/${machineId}/processes/${pid}/stop`), {
         method: "POST",
       });
 
@@ -185,7 +185,7 @@ export function ProcessManager({ machineName, machineId }: ProcessManagerProps) 
 
     setStarting(true);
     try {
-      const res = await fetch(apiUrl(`/agent/${machineId}/applications/start`), {
+      const res = await authFetch(apiUrl(`/agent/${machineId}/applications/start`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ executablePath: app.executablePath }),
@@ -212,7 +212,7 @@ export function ProcessManager({ machineName, machineId }: ProcessManagerProps) 
 
     setStoppingPid(pid);
     try {
-      const res = await fetch(apiUrl(`/agent/${machineId}/applications/${pid}/stop`), {
+      const res = await authFetch(apiUrl(`/agent/${machineId}/applications/${pid}/stop`), {
         method: "POST",
       });
       const data = await res.json();

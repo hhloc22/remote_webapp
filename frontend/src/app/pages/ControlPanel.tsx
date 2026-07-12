@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { Monitor, Activity, Camera, Keyboard, FolderDown, Video, Settings, ChevronRight, AlertCircle } from "lucide-react";
+import { Monitor, Activity, Camera, Keyboard, FolderDown, Video, Settings, ChevronRight, AlertCircle, LogOut } from "lucide-react";
 import { useAppContext } from "../context/AppContext";
 import { ProcessManager } from "../components/control/ProcessManager";
 import { Screenshot } from "../components/control/Screenshot";
@@ -12,7 +12,7 @@ import { SystemControl } from "../components/control/SystemControl";
 type Tab = "process" | "screenshot" | "keylogger" | "download" | "webcam" | "system";
 
 const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
-  { id: "process", label: "Process & Apps", icon: <Activity className="w-4 h-4" /> },
+  { id: "process", label: "Procs & Apps", icon: <Activity className="w-4 h-4" /> },
   { id: "screenshot", label: "Screenshot", icon: <Camera className="w-4 h-4" /> },
   { id: "keylogger", label: "Keylogger", icon: <Keyboard className="w-4 h-4" /> },
   { id: "download", label: "Download", icon: <FolderDown className="w-4 h-4" /> },
@@ -22,8 +22,15 @@ const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
 
 export function ControlPanel() {
   const navigate = useNavigate();
-  const { connectedSessions, activeSessionId, setActiveSession } = useAppContext();
+  const { connectedSessions, activeSessionId, setActiveSession, disconnectSession } = useAppContext();
   const [activeTab, setActiveTab] = useState<Tab>("process");
+
+  const handleDisconnect = () => {
+    if (activeSessionId) {
+      disconnectSession(activeSessionId);
+    }
+    // If no sessions remain, navigate() will be handled by the empty-state guard above
+  };
 
   const activeSession = connectedSessions.find((s) => s.machineId === activeSessionId);
 
@@ -103,6 +110,15 @@ export function ControlPanel() {
             {tab.label}
           </button>
         ))}
+        <div className="ml-auto shrink-0 pl-4">
+          <button
+            onClick={handleDisconnect}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm transition-colors text-red-400 hover:text-red-300 hover:bg-red-500/10 border border-red-500/20 hover:border-red-500/40"
+          >
+            <LogOut className="w-4 h-4" />
+            Disconnect
+          </button>
+        </div>
       </div>
 
       {/* Tab Content */}

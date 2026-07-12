@@ -1,9 +1,13 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using RemoteSupport.Hubs;
+using RemoteSupport.Models;
+using RemoteSupport.Services;
 using System;
 using System.Collections.Concurrent;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 
@@ -11,8 +15,24 @@ namespace RemoteSupport.Controllers
 {
     [ApiController]
     [Route("api/agent")]
+    [Authorize]
     public class AgentController : ControllerBase
     {
+        private readonly IHubContext<RemoteHub> _hubContext;
+        private readonly LogService _logService;
+
+        public AgentController(IHubContext<RemoteHub> hubContext, LogService logService)
+        {
+            _hubContext = hubContext;
+            _logService = logService;
+        }
+
+        private void WriteLog(string agentId, string actionName, string details, DateTime start)
+        {
+            if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid)) return;
+            _logService.Add(new Log { UserId = uid, AgentId = agentId, ActionName = actionName, Details = details, Start = start, End = DateTime.UtcNow });
+        }
+
         public sealed class StartProcessRequest
         {
             public string FilePath { get; set; } = string.Empty;
@@ -28,12 +48,6 @@ namespace RemoteSupport.Controllers
             public bool Success { get; set; }
             public string Command { get; set; } = string.Empty;
             public string Message { get; set; } = string.Empty;
-        }
-
-        private readonly IHubContext<RemoteHub> _hubContext;
-        public AgentController(IHubContext<RemoteHub> hubContext)
-        {
-            _hubContext = hubContext;
         }
 
         [HttpGet("{machineId}/system-info")]
@@ -70,15 +84,23 @@ namespace RemoteSupport.Controllers
         }
 
         [HttpPost("{machineId}/system/restart")]
+        [Authorize(Roles = "admin")]
         public async Task<IActionResult> RestartMachine(string machineId)
         {
-            return await ExecuteSystemCommand(machineId, "RestartMachine", "restart");
+            var start = DateTime.UtcNow;
+            var result = await ExecuteSystemCommand(machineId, "RestartMachine", "restart", timeoutMs: 40_000);
+            if (result is OkObjectResult) WriteLog(machineId, "Restart", "System restart requested", start);
+            return result;
         }
 
         [HttpPost("{machineId}/system/shutdown")]
+        [Authorize(Roles = "admin")]
         public async Task<IActionResult> ShutdownMachine(string machineId)
         {
-            return await ExecuteSystemCommand(machineId, "ShutdownMachine", "shutdown");
+            var start = DateTime.UtcNow;
+            var result = await ExecuteSystemCommand(machineId, "ShutdownMachine", "shutdown", timeoutMs: 40_000);
+            if (result is OkObjectResult) WriteLog(machineId, "Shutdown", "System shutdown requested", start);
+            return result;
         }
 
         // GET: api/agent/{machineId}/processes
@@ -156,6 +178,7 @@ namespace RemoteSupport.Controllers
             if (!RemoteHub.MachineConnections.TryGetValue(machineId, out var agentConnId))
                 return NotFound("Agent not online");
 
+            var start = DateTime.UtcNow;
             var tcs = new TaskCompletionSource<(bool success, int pid, string error)>();
             var requestId = Guid.NewGuid().ToString();
 
@@ -177,6 +200,7 @@ namespace RemoteSupport.Controllers
                 if (!result.success)
                     return BadRequest(new { message = result.error });
 
+                WriteLog(machineId, "StartProcess", $"File: {request.FilePath}", start);
                 return Ok(new { message = "Khởi động thành công", pid = result.pid });
             }
             finally
@@ -191,6 +215,7 @@ namespace RemoteSupport.Controllers
             if (!RemoteHub.MachineConnections.TryGetValue(machineId, out var agentConnId))
                 return NotFound("Agent not online");
 
+            var start = DateTime.UtcNow;
             var tcs = new TaskCompletionSource<(bool success, int stoppedPid, string error)>();
             var requestId = Guid.NewGuid().ToString();
 
@@ -212,6 +237,7 @@ namespace RemoteSupport.Controllers
                 if (!result.success)
                     return BadRequest(new { message = result.error });
 
+                WriteLog(machineId, "StopProcess", $"PID: {result.stoppedPid}", start);
                 return Ok(new { message = "Xóa thành công tiến trình có PID", pid = result.stoppedPid });
             }
             finally
@@ -228,6 +254,7 @@ namespace RemoteSupport.Controllers
             if (!RemoteHub.MachineConnections.TryGetValue(machineId, out var agentConnId))
                 return NotFound("Agent not online");
 
+            var start = DateTime.UtcNow;
             var tcs = new TaskCompletionSource<(bool success, int pid, string error)>();
             var requestId = Guid.NewGuid().ToString();
 
@@ -249,6 +276,7 @@ namespace RemoteSupport.Controllers
                 if (!result.success)
                     return BadRequest(new { message = result.error });
 
+                WriteLog(machineId, "StartApplication", $"Exe: {request.ExecutablePath}", start);
                 return Ok(new { message = "Khởi động thành công", pid = result.pid });
             }
             finally
@@ -263,6 +291,7 @@ namespace RemoteSupport.Controllers
             if (!RemoteHub.MachineConnections.TryGetValue(machineId, out var agentConnId))
                 return NotFound("Agent not online");
 
+            var start = DateTime.UtcNow;
             var tcs = new TaskCompletionSource<(bool success, int stoppedPid, string error)>();
             var requestId = Guid.NewGuid().ToString();
 
@@ -284,6 +313,7 @@ namespace RemoteSupport.Controllers
                 if (!result.success)
                     return BadRequest(new { message = result.error });
 
+                WriteLog(machineId, "StopApplication", $"PID: {result.stoppedPid}", start);
                 return Ok(new { message = "Đóng thành công ứng dụng có PID", pid = result.stoppedPid });
             }
             finally
@@ -292,7 +322,7 @@ namespace RemoteSupport.Controllers
             }
         }
 
-        private async Task<IActionResult> ExecuteSystemCommand(string machineId, string hubMethod, string expectedCommand)
+        private async Task<IActionResult> ExecuteSystemCommand(string machineId, string hubMethod, string expectedCommand, int timeoutMs = 7_000)
         {
             if (!RemoteHub.MachineConnections.TryGetValue(machineId, out var agentConnId))
                 return NotFound("Agent not online");
@@ -319,7 +349,7 @@ namespace RemoteSupport.Controllers
                 await _hubContext.Clients.Client(agentConnId)
                     .SendAsync(hubMethod, machineId, requestId);
 
-                var completed = await Task.WhenAny(tcs.Task, Task.Delay(7000));
+                var completed = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs));
                 if (completed != tcs.Task)
                     return StatusCode(504, "Timeout waiting for agent");
 

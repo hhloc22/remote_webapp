@@ -9,6 +9,23 @@ export function apiUrl(path: string) {
   return `${API_BASE}${normalizedPath}`;
 }
 
+/** fetch() với Authorization header tự động từ localStorage */
+export function authFetch(url: string, options?: RequestInit): Promise<Response> {
+  const token = localStorage.getItem("rs_jwt_token");
+  return fetch(url, {
+    ...options,
+    headers: {
+      ...options?.headers,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+}
+
+/** JWT token cho SignalR accessTokenFactory */
+export function getAccessToken(): string {
+  return localStorage.getItem("rs_jwt_token") ?? "";
+}
+
 export function buildHubUrl(path: string = "") {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   return `${HUB_URL}${normalizedPath}`;
